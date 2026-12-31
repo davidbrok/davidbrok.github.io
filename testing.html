@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Testing | David Brok</title>
+<meta name="claude:search" content="How the scanner and the buy list are checked against their own past results, and what those checks changed. Navy and white, with a menu linking the pages.">
+<meta name="description" content="How the scanner and the buy list are checked against their own past results, and what those checks changed."><meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap"><link rel="stylesheet" href="site.css"></head><body>
+<div class="bar" id="top"><div class="w"><b><a href="index.html">David Brok</a></b><nav aria-label="Site"><a href="index.html">Home</a><a href="thesis.html">Thesis</a><a href="ledger.html">The Ledger</a><a href="scanner.html">Scanner</a><a href="buy-list.html">Buy list</a><a href="testing.html" class=me aria-current=page>Testing</a><a href="approach.html">Approach</a><a href="methods.html">Methods</a></nav></div></div>
+<main><section id="retests"><div class="w g" style="gap:40px"><div class="two"><h1 class="pt">Testing: checking each model against its own results</h1><div class="g"><p class="lead">The buy list is retested every month. The scanner learns from its own record every trading day.</p><p>Both look for what they missed and for ways to improve their rules. No rule changes without evidence and my approval, and ideas that fail are kept on record.</p></div></div>
+<div class="g"><h3>Scanner: daily learning</h3><div class="flow"><div><b>1. Record first</b>Save each day’s flags and verdicts before the outcome is known.</div><div><b>2. Score past calls</b>Compare each flag with the S&amp;P 500 once ten trading sessions have passed.</div><div><b>3. Audit the filters</b>Check every stock that broke below its range, flagged or not, to see whether each condition earns its place.</div><div><b>4. Log the lesson</b>Write down what was learned. Any suggested rule change waits for my approval.</div></div></div>
+<div class="g"><h3>Buy list: monthly retest</h3><div class="flow"><div><b>1. Score past ratings</b>Compare earlier Buy, Hold and Sell ratings with what the stocks did next.</div><div><b>2. Find what was missed</b>Look for strong movers it overlooked, and for indicators that would have caught them.</div><div><b>3. Test the change</b>Run each proposed indicator, weight or stock search rule on past data.</div><div><b>4. Adopt or reject</b>Approve what holds up and record the result either way.</div></div></div>
+<h3>What the buy list retests have changed so far</h3>
+<div class="st"><div><b>#1</b><h3>A data error reached the top</h3><small>October 8</small><p>The first-ranked name traded about 70% above its average target, and all three analysts said Sell. Its Taiwan dollar results had been mixed with a U.S. dollar market value. I added currency conversion and the analyst check.</p></div>
+<div><b>−5.8 pts</b><h3>Buy ratings trailed Sell ratings</h3><small>November 3</small><p>Over ten live sessions, Buys trailed Sells by 5.8 points. A retest on 1,447 stocks found the old formula had no ranking power beyond the AI winners it was built on. I changed the weights and added the trend check.</p></div>
+<div><b>11%</b><h3>Ratings followed price moves</h3><small>December 22</small><p>Only 11% of the coming month’s biggest winners were rated Buy at the start, against 54% twenty sessions later. Momentum was measuring runs that had already happened, so I rebuilt it.</p></div>
+<div><b>−2.4%</b><h3>A proposed change was rejected</h3><small>December 22</small><p>Buying strong companies before their price moved seemed promising. In testing it trailed the group by 2.4% over 20 sessions. The sample was small (t −0.5), but nothing supported adding it, so I left it out.</p></div></div>
+<div class="two"><div class="g"><h3>The December rebuild, replayed on live dates</h3><p>Buy-rated stocks against the average scored stock, 20 sessions later. Both changes helped: the new momentum measure, then the new weights.</p><p class="s">20-session outcomes existed for 13 of the 33 replay dates. The rebuild was chosen using this same window, so it shows a better design and not a proven edge. Today’s stock list leaves out companies that failed, and trading costs are not counted.</p></div><div class="dv" id="rep"></div></div>
+<div><details><summary>Scoring: how the pillars combine (Python)</summary><pre>def overall(r: dict, wts: dict) -&gt; tuple[float, dict]:
+    &quot;&quot;&quot;Weighted pillar average. v1.3: for stocks a missing pillar counts as neutral (50), as in the backtest, so a name
+    with thin data cannot rank on its one available pillar; confidence still falls with the missing coverage.&quot;&quot;&quot;
+    eq = r.get(&quot;qtype&quot;) == &quot;EQUITY&quot;
+    parts = {}
+    for k in FACTORS:
+        w = wts.get(k, 0.0)
+        if not w:
+            continue
+        v = r.get(k)
+        if isnum(v):
+            parts[k] = (v, w)
+        elif eq and k in PILLAR_SPEC:
+            parts[k] = (50.0, w)
+    avail = {k: v for k, v in parts.items() if isnum(v[0])}
+    tw = sum(w for _, w in avail.values())
+    if tw == 0:
+        return nan, {}
+    contrib = {k: s * w / tw for k, (s, w) in avail.items()}
+    return sum(contrib.values()), contrib</pre></details><details><summary>Momentum with the market’s move removed (Python)</summary><pre>def idio_momentum(c: pd.Series, spy: pd.Series | None, win: int = 121, skip: int = 5) -&gt; tuple[float, int]:
+    &quot;&quot;&quot;v1.6: stock-specific momentum = sum of daily returns net of beta x SPY over the 121 sessions that end 5 sessions ago
+    (beta from the last 252 sessions). It ignores the latest week and the market&#x27;s own move, so a leader on a pullback ranks
+    the same as at its high, and a name that only rose with the market does not rank as a leader. Backtest (3 years, weekly,
+    ~600 names): 21-day rank IC +0.033, 63-day +0.057, positive in both halves; 1-month return and price vs the 50-day (the
+    v1.4 inputs) had no ranking power. Shorter histories (&gt;= 60 sessions in the window) are rescaled and flagged.&quot;&quot;&quot;
+    if spy is None or c is None or len(c) &lt; 70:
+        return nan, 0
+    al = pd.concat([c.pct_change(), spy.pct_change()], axis=1, join=&quot;inner&quot;).dropna()
+    if len(al) &lt; 70:
+        return nan, 0
+    bw = al.iloc[-252:]
+    vb = float(bw.iloc[:, 1].var())
+    if not vb &gt; 0:
+        return nan, 0
+    b = float(bw.iloc[:, 0].cov(bw.iloc[:, 1]) / vb)
+    res = al.iloc[:, 0] - b * al.iloc[:, 1]
+    w = min(win, len(res) - skip)
+    if w &lt; 60:
+        return nan, 0
+    return float(res.iloc[-skip - w:-skip].sum()) * (win / w), int(w)</pre></details><details style="border-bottom:1px solid var(--line)"><summary>Ratings and checks (Python)</summary><pre>def street_conflict(r: dict, cfg: dict) -&gt; tuple[bool, str]:
+    &quot;&quot;&quot;v1.3 gate: the Street disagrees -- mean rating hold-or-worse (&gt;= 2.5 on Yahoo&#x27;s 1-5 scale) with the price above the
+    mean target, or sell-leaning (&gt;= 3.5) at any price; needs &gt;= 3 analysts. A user thesis on file waives the gate (shown).&quot;&quot;&quot;
+    g = cfg.get(&quot;rating&quot;, {})
+    if r.get(&quot;qtype&quot;) != &quot;EQUITY&quot;:
+        return False, &quot;&quot;
+    n, rm, tm, c = r.get(&quot;n_analysts&quot;), r.get(&quot;rec_mean&quot;), r.get(&quot;target_mean&quot;), r.get(&quot;close&quot;)
+    if not (isnum(n) and n &gt;= g.get(&quot;conflict_min_analysts&quot;, 3) and isnum(rm)):
+        return False, &quot;&quot;
+    above = isnum(tm) and isnum(c) and tm &gt; 0 and c &gt; tm
+    if not ((above and rm &gt;= g.get(&quot;conflict_rec_above_target&quot;, 2.5)) or rm &gt;= g.get(&quot;conflict_rec_any&quot;, 3.5)):
+        return False, &quot;&quot;
+    sell = f&quot;; {int(r[&#x27;rt_sell&#x27;])} of {int(r[&#x27;rt_buy&#x27;] + r[&#x27;rt_hold&#x27;] + r[&#x27;rt_sell&#x27;])} rate it sell&quot; if all(isnum(r.get(k)) for k in (&quot;rt_buy&quot;, &quot;rt_hold&quot;, &quot;rt_sell&quot;)) and r[&quot;rt_sell&quot;] &gt; 0 else &quot;&quot;
+    txt = (f&quot;Street disagrees: mean rating {rm:.1f} (1 = strong buy, 5 = sell; {int(n)} analysts{sell})&quot;
+           + (f&quot;; price {c / tm - 1:+.0%} above the mean target {tm:.2f}&quot; if above else &quot;&quot;))
+    h = r.get(&quot;historical&quot;) if isinstance(r.get(&quot;historical&quot;), dict) else {}
+    if h.get(&quot;thesis_status&quot;) == &quot;user thesis&quot; and h.get(&quot;current_thesis&quot;):
+        return False, txt + &quot; -- gate waived: your thesis is on file (against consensus)&quot;
+    return True, txt
+
+
+def rate(r: dict, cfg: dict) -&gt; tuple[str, str]:
+    &quot;&quot;&quot;Buy / Hold / Sell from the merit percentile and three gates. See baserates.json v14_backtest for the evidence.&quot;&quot;&quot;
+    if r.get(&quot;qtype&quot;) != &quot;EQUITY&quot;:
+        return &quot;&quot;, &quot;&quot;
+    g = cfg.get(&quot;rating&quot;, {})
+    m = r.get(&quot;merit&quot;)
+    if not isnum(m) or r.get(&quot;confidence&quot;) == &quot;Insufficient data&quot;:
+        return &quot;Not rated&quot;, &quot;insufficient data&quot;
+    pr = f&quot;merit {min(99, int(round(m * 100)))}th percentile&quot;
+    if r.get(&quot;street_conflict&quot;):
+        return (&quot;Hold&quot; if m &gt;= 0.5 else &quot;Sell&quot;), f&quot;{pr}; capped by the Street-conflict gate&quot;
+    if r.get(&quot;setup&quot;) in TREND_BAD and m &lt; 0.5:
+        return &quot;Sell&quot;, f&quot;{pr} with a {r[&#x27;setup&#x27;].lower()} chart&quot;
+    if m &gt;= g.get(&quot;buy_min_merit&quot;, 0.80):
+        if r.get(&quot;data_flag&quot;):
+            return &quot;Hold&quot;, f&quot;{pr}; capped at Hold until the data check passes&quot;
+        if isnum(r.get(&quot;ntm_eps&quot;)) and r[&quot;ntm_eps&quot;] &lt;= 0 and isnum(r.get(&quot;trailing_eps&quot;)) and r[&quot;trailing_eps&quot;] &gt; 0:
+            return &quot;Hold&quot;, f&quot;{pr}; capped because earnings are positive now but expected to turn negative (likely a one-off gain)&quot;
+        if r.get(&quot;trend_gate&quot;):                                  # v1.4: stock-specific weakness over the last month blocks a Buy
+            return &quot;Hold&quot;, f&quot;{pr}; capped by the trend gate ({fmtp(r.get(&#x27;ret21&#x27;), 0)} in a month, {fmtp(r.get(&#x27;rel21&#x27;), 0)} vs the median stock)&quot;
+        return &quot;Buy&quot;, f&quot;{pr} (top quintile)&quot;
+    if m &lt;= g.get(&quot;sell_max_merit&quot;, 0.20):
+        return &quot;Sell&quot;, f&quot;{pr} (bottom quintile)&quot;
+    return &quot;Hold&quot;, pr</pre></details></div></div></section></main>
+<div class="next"><div class="w"><a href="approach.html">Next: Approach</a></div></div><footer class="foot"><div class="w"><div class="ct"><a href="mailto:davidbrok@berkeley.edu">davidbrok@berkeley.edu</a><a href="https://www.linkedin.com/in/davidbrok/">linkedin.com/in/davidbrok</a></div><p class="s">Personal software and research, shown as a work sample. It is not investment advice, a recommendation or an offer, and it does not represent any employer. Backtested results are hypothetical and do not predict future returns.</p></div></footer>
+<script>
+{const $=i=>document.getElementById(i),mm=v=>(v<0?'\u2212':'+')+Math.abs(v).toFixed(2)+'%';
+const bars=(id,a,max)=>{$(id).innerHTML=a.map(([l,sub,v,m])=>`<div><span>${l}<small>${sub}</small></span><i><u class="${m?'m':''}" style="${v<0?'right:50%':'left:50%'};width:${Math.max(Math.abs(v)/max*50,.6)}%"></u></i><strong>${mm(v)}</strong></div>`).join('')};
+bars('rep',[['Before','as recorded live',-.77],['New momentum','old weights',.36],['Full rebuild','new weights too',.54,1]],1);
+
+document.querySelectorAll('.stack td').forEach(c=>c.dataset.l=c.closest('table').rows[0].cells[c.cellIndex].textContent);
+const me=document.querySelector('.bar .me');me.parentNode.scrollLeft=me.offsetLeft-me.parentNode.offsetLeft-20;
+}
+</script></body></html>

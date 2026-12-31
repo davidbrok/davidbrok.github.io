@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The Ledger | David Brok</title>
+<meta name="claude:search" content="The Ledger, a personal budgeting and savings app, with a working demo that uses made-up figures. Navy and white, with a menu linking the pages.">
+<meta name="description" content="The Ledger, a personal budgeting and savings app, with a working demo that uses made-up figures."><meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap"><link rel="stylesheet" href="site.css"></head><body>
+<div class="bar" id="top"><div class="w"><b><a href="index.html">David Brok</a></b><nav aria-label="Site"><a href="index.html">Home</a><a href="thesis.html">Thesis</a><a href="ledger.html" class=me aria-current=page>The Ledger</a><a href="scanner.html">Scanner</a><a href="buy-list.html">Buy list</a><a href="testing.html">Testing</a><a href="approach.html">Approach</a><a href="methods.html">Methods</a></nav></div></div>
+<main><section id="ledger"><div class="w g" style="gap:36px"><div class="two"><h1 class="pt">The Ledger: a personal finance planner</h1><div class="g"><p class="lead">A budgeting and savings app, built as a single HTML file that runs privately on my own computer.</p><p>It turns logged paychecks and spending into a monthly budget, suggests how to split what is left, and projects where savings could go. My entries stay in the browser on my computer.</p></div></div>
+<div class="flow"><div><b>Automator</b>A Mac shortcut starts everything.</div><div><b>Python server</b>A small local web server hands the page to the browser.</div><div><b>One HTML file</b>Layout, logic and views live together, so there is nothing to install.</div><div><b>Finnhub</b>Supplies prices for the market tab.</div></div>
+<div class="g" style="gap:10px"><h3>Try the app with sample figures</h3><iframe id="led" src="ledger-app.html" title="The Ledger demo"></iframe><p class="s">All figures belong to a fictional person. You can edit anything, and nothing is saved. Live quotes are switched off.</p></div><p><a href="methods.html#m-ledger" style="font-weight:600">How The Ledger’s numbers are worked out</a></p></div></section></main>
+<div class="next"><div class="w"><a href="scanner.html">Next: Scanner</a></div></div><footer class="foot"><div class="w"><div class="ct"><a href="mailto:davidbrok@berkeley.edu">davidbrok@berkeley.edu</a><a href="https://www.linkedin.com/in/davidbrok/">linkedin.com/in/davidbrok</a></div><p class="s">Personal software and research, shown as a work sample. It is not investment advice, a recommendation or an offer, and it does not represent any employer. Backtested results are hypothetical and do not predict future returns.</p></div></footer>
+<script>
+{const $=i=>document.getElementById(i),mm=v=>(v<0?'\u2212':'+')+Math.abs(v).toFixed(2)+'%';
+
+document.querySelectorAll('.stack td').forEach(c=>c.dataset.l=c.closest('table').rows[0].cells[c.cellIndex].textContent);
+const me=document.querySelector('.bar .me');me.parentNode.scrollLeft=me.offsetLeft-me.parentNode.offsetLeft-20;
+}
+</script></body></html>

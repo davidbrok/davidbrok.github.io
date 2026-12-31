@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mean reversion scanner | David Brok</title>
+<meta name="claude:search" content="A stock scanner that looks for sharp, short-term declines, with an adjustable demo on made-up prices, its rules, its test results and its code. Navy and white, with a menu linking the pages.">
+<meta name="description" content="A stock scanner that looks for sharp, short-term declines, with an adjustable demo on made-up prices, its rules, its test results and its code."><meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap"><link rel="stylesheet" href="site.css"></head><body>
+<div class="bar" id="top"><div class="w"><b><a href="index.html">David Brok</a></b><nav aria-label="Site"><a href="index.html">Home</a><a href="thesis.html">Thesis</a><a href="ledger.html">The Ledger</a><a href="scanner.html" class=me aria-current=page>Scanner</a><a href="buy-list.html">Buy list</a><a href="testing.html">Testing</a><a href="approach.html">Approach</a><a href="methods.html">Methods</a></nav></div></div>
+<main><section id="scanner"><div class="w g" style="gap:36px"><div class="two"><h1 class="pt">Mean reversion scanner: finding sharp, short-term declines</h1><div class="g"><p class="lead">After each close it checks 107 large, well-known stocks for a “washout”: a sharp, high-volume drop that leaves price stretched below its normal range.</p><p>All five conditions must be met. Adjust the decline below to see when each one is.</p></div></div>
+<div id="sc"><div><p class="s">Shaded: the normal range, two standard deviations around the 20-day average.</p><svg id="chart" role="img" aria-label="Price with its normal range, ending in the drop you set"></svg><div id="verdict" class="mint" aria-live="polite"></div><div id="checks"></div></div>
+<div class="g"><div class="g" id="sl" style="gap:6px"></div><label for="s-trend">Long-term trend<select id="s-trend"><option value="up">Rising</option><option value="flat">Flat</option><option value="down">Falling</option></select></label><p class="s">Prices are made up. The calculations are the scanner’s own, and gave the same answers as the Python version in 144 test cases.</p></div></div>
+<div class="two"><div class="g"><h3>What happens each day</h3><ol><li>Pull two years of daily prices. Missing or suspect data is listed and never filled in.</li><li>Test every stock against the five conditions and sort it by risk.</li><li>Read the news behind each flag: earnings, sector move, one-off event or a broken business.</li><li>Record a verdict (Candidate, Wait or Avoid) before the outcome is known.</li><li>Score it against the S&amp;P 500 ten sessions later.</li></ol></div>
+<div class="g"><h3>What the tiers mean</h3><table class="stack"><thead><tr><th>Tier</th><th>Meaning</th></tr></thead><tbody><tr><td>Signal A</td><td>All five conditions, price still within 10% of its 200-day average or above it</td></tr><tr><td>Signal B</td><td>All five, but further below that average</td></tr><tr><td>Knife</td><td>Over 10% below a falling 200-day average</td></tr><tr><td>Market</td><td>The whole market is selling off, so the drop is not about this stock</td></tr></tbody></table></div></div></div></section><section><div class="w two"><div class="g"><h2>Results: the pattern alone matched the market</h2><p>I tested it on S&amp;P 500 members from 2008 to 2026, buying at the next open. None of the four tiers beat the index by a margin that clears the usual bar for significance (t of 2).</p><p>So a flag is a reason to research a stock, not to buy it. The live record says the same about my news verdicts so far: across 177 scored calls, Candidates beat Wait and Avoid by 0.20 points (t 0.1), which is no evidence of skill yet.</p><p>One lead is still open. In a separate log of 665 range breaks, full signals averaged +1.42% against the index over ten sessions (t 1.3), versus −0.18% for the rest. That is worth tracking, but it is not proof.</p></div>
+<div class="g"><h3>Average 10-session return against the S&amp;P 500</h3><div class="dv" id="tiers"></div><p class="s">Backtest, 2008 to 2026, first day of each episode. Verdict and range-break figures as of December 24, 2026.</p></div></div>
+<div class="w" style="margin-top:36px"><p style="margin-bottom:16px"><a href="methods.html#m-scanner" style="font-weight:600">Every scanner rule and the reason for it</a></p><details><summary>Core signal logic (Python)</summary><pre>def features(df: pd.DataFrame) -&gt; pd.DataFrame:
+    &quot;&quot;&quot;df: index=date, columns close, volume (split-adjusted). Returns feature frame.&quot;&quot;&quot;
+    c, v = df[&quot;close&quot;].astype(float), df[&quot;volume&quot;].astype(float)
+    f = pd.DataFrame(index=df.index)
+    f[&quot;close&quot;] = c
+    f[&quot;rsi14&quot;] = wilder_rsi(c, P[&quot;rsi_slow&quot;])
+    f[&quot;rsi5&quot;] = wilder_rsi(c, P[&quot;rsi_fast&quot;])
+    m = c.rolling(P[&quot;bb_len&quot;]).mean()
+    s = c.rolling(P[&quot;bb_len&quot;]).std(ddof=0)
+    f[&quot;sma20&quot;], f[&quot;sd20&quot;] = m, s
+    f[&quot;lower&quot;], f[&quot;upper&quot;] = m - P[&quot;bb_k&quot;] * s, m + P[&quot;bb_k&quot;] * s
+    f[&quot;z20&quot;] = (c - m) / s
+    f[&quot;pctB&quot;] = (c - f[&quot;lower&quot;]) / (f[&quot;upper&quot;] - f[&quot;lower&quot;])
+    f[&quot;zmin2&quot;] = f[&quot;z20&quot;].rolling(2, min_periods=1).min()
+    f[&quot;volx&quot;] = v / v.rolling(20).mean().shift(1)
+    f[&quot;volx_max3&quot;] = f[&quot;volx&quot;].rolling(3, min_periods=1).max()
+    f[&quot;sma50&quot;] = c.rolling(50).mean()
+    f[&quot;sma200&quot;] = c.rolling(200).mean()
+    f[&quot;d200&quot;] = c / f[&quot;sma200&quot;] - 1
+    f[&quot;sma200_slope&quot;] = f[&quot;sma200&quot;].pct_change(20)
+    f[&quot;hi52&quot;] = c.rolling(252, min_periods=120).max()
+    f[&quot;dd52&quot;] = c / f[&quot;hi52&quot;] - 1
+    f[&quot;ret1&quot;] = c.pct_change()
+    f[&quot;ret5&quot;] = c.pct_change(5)
+    f[&quot;sig60&quot;] = f[&quot;ret1&quot;].rolling(60, min_periods=30).std()
+    f[&quot;ret1_sig&quot;] = f[&quot;ret1&quot;] / f[&quot;sig60&quot;].shift(1)
+    return f
+
+
+def classify(f: pd.DataFrame, spy_rsi14: pd.Series, overrides: dict | None = None) -&gt; pd.DataFrame:
+    &quot;&quot;&quot;Vectorised tiering. Same function is used for live scans and for the base-rate backtest.&quot;&quot;&quot;
+    ov = overrides or {}
+    d200 = f[&quot;d200&quot;].copy()
+    slope_down = f[&quot;sma200_slope&quot;] &lt; 0
+    if ov.get(&quot;sma200&quot;) and d200.iloc[-1:].isna().all():           # fallback: 200DMA from stats page
+        d200.iloc[-1] = f[&quot;close&quot;].iloc[-1] / ov[&quot;sma200&quot;] - 1
+        if ov.get(&quot;sma50&quot;):
+            slope_down.iloc[-1] = ov[&quot;sma50&quot;] &lt; ov[&quot;sma200&quot;]          # proxy: 50DMA below 200DMA
+    spy = spy_rsi14.reindex(f.index).ffill()
+    pattern = ((f[&quot;zmin2&quot;] &lt;= P[&quot;sig_z_break&quot;]) &amp; (f[&quot;z20&quot;] &lt;= P[&quot;sig_z_today&quot;]) &amp;
+               (f[&quot;rsi5&quot;] &lt;= P[&quot;sig_rsi_fast&quot;]) &amp; (f[&quot;rsi14&quot;] &lt;= P[&quot;sig_rsi_slow&quot;]))
+    vol_ok = f[&quot;volx_max3&quot;] &gt;= P[&quot;sig_volx&quot;]
+    idio = spy &gt;= P[&quot;mkt_stress_rsi&quot;]
+    trend_known = d200.notna()
+    near_trend = d200 &gt; P[&quot;trend_ok&quot;]
+    knife = (d200 &lt;= P[&quot;trend_ok&quot;]) &amp; slope_down
+    deep = f[&quot;rsi14&quot;] &lt;= P[&quot;knife_rsi_deep&quot;]
+    full = pattern &amp; vol_ok
+    out = pd.DataFrame(index=f.index)
+    out[&quot;pattern&quot;], out[&quot;vol_ok&quot;], out[&quot;idio&quot;] = pattern, vol_ok, idio
+    tier = pd.Series(&quot;&quot;, index=f.index, dtype=object)
+    reason = pd.Series(&quot;&quot;, index=f.index, dtype=object)
+    # SIGNALS (idiosyncratic washouts)
+    a = full &amp; idio &amp; near_trend
+    b = full &amp; idio &amp; ~near_trend &amp; (~knife | deep) &amp; trend_known
+    tier[a], reason[a] = &quot;SIGNAL-A&quot;, &quot;washout, still near/above 200DMA&quot;
+    tier[b], reason[b] = &quot;SIGNAL-B&quot;, &quot;washout below 200DMA (higher drawdown risk)&quot;
+    u = full &amp; idio &amp; ~trend_known
+    tier[u], reason[u] = &quot;SIGNAL-?&quot;, &quot;washout; 200DMA unavailable -&gt; grade pending&quot;
+    # WATCH
+    def put(mask, t, r):
+        m = mask &amp; (tier == &quot;&quot;)
+        tier[m] = t; reason[m] = r
+    put(full &amp; idio &amp; knife &amp; ~deep, &quot;WATCH-KNIFE&quot;, &quot;washout but &gt;10% below a falling 200DMA&quot;)
+    put(full &amp; ~idio, &quot;WATCH-MARKET&quot;, &quot;washout during market-wide selloff (SPY RSI&lt;35)&quot;)
+    put(pattern &amp; ~vol_ok, &quot;WATCH&quot;, &quot;full pattern but no volume confirmation&quot;)
+    w = (f[&quot;z20&quot;] &lt;= P[&quot;w_z&quot;]) &amp; (f[&quot;rsi14&quot;] &lt;= P[&quot;w_rsi_slow&quot;]) &amp; (f[&quot;rsi5&quot;] &lt;= P[&quot;w_rsi_fast&quot;])
+    put(w, &quot;WATCH&quot;, &quot;setting up: near lower band, RSI falling&quot;)
+    out[&quot;tier&quot;], out[&quot;reason&quot;], out[&quot;d200_used&quot;] = tier, reason, d200
+    return out</pre></details><details style="border-bottom:1px solid var(--line)"><summary>Full scanner source, 648 lines</summary><pre>#!/usr/bin/env python3
+&quot;&quot;&quot;
+Mean-Reversion Washout Scanner  (RSI + Bollinger Bands)  -- v1.1, 2026-09-30
+===========================================================================
+Daily screen of a curated universe of mega/large-cap and reputable tech/AI/growth
+names for &quot;washout&quot; setups like two seen in 2026:
+close below the lower Bollinger Band + fast RSI washout + oversold RSI(14) + volume.
+
+Usage
+  python scanner.py run                      # primary: Yahoo Finance via yfinance
+  python scanner.py fetchlist                # fallback step 1: tickers + stockanalysis.com history URLs
+  python scanner.py plan --csvdir hist/      # fallback step 2: which tickers need today&#x27;s quote page
+  python scanner.py run --csvdir hist/ --quotes quotes.csv [--overrides ov.json]
+        hist/&lt;TICKER&gt;.csv rows: date,close,adjclose,volume  (adjclose &#x27;-&#x27; = unfinalised bar, dropped)
+        quotes.csv rows:        TICKER,date,close,volume      (quote page &#x27;At close&#x27;)
+        ov.json:                {&quot;TICK&quot;: {&quot;sma200&quot;: x, &quot;sma50&quot;: y}}  (only for NEEDS_200D names)
+
+Outputs  out/report.md, out/report.json, out/email.html (contains &lt;!--ANALYST--&gt; placeholder)
+Exit code 3 + &#x27;DATA_SOURCE_BLOCKED&#x27; on stderr = primary source unavailable -&gt; use the fallback.
+
+Hard rules
+  * Never fill a failed lookup silently. Tickers with missing/stale/invalid data are listed
+    under DATA ISSUES with the reason; they are never scored.
+  * Indicators use classic Wilder RSI (SMA seed, then Wilder smoothing) and 20-day Bollinger
+    Bands with population std (ddof=0) -- the same conventions as TradingView / most platforms.
+
+v1.1 (2026-09-30, approved; reporting only, no signal thresholds changed)
+  * P1: sector tag per ticker; Cluster check also runs on sectors, plus a &quot;Sector pressure&quot; line
+        (3+ names in one sector on a list or within 3% of a trigger).
+  * P3: REPEAT flag in the Why column when a flagged name had a separate SIGNAL 3-10 sessions earlier.
+  * P4a: fallback `plan` always quotes all four context ETFs.
+&quot;&quot;&quot;
+from __future__ import annotations
+import argparse, json, math, os, sys, datetime as dt
+import numpy as np
+import pandas as pd
+
+VERSION = &quot;1.1&quot;
+
+# --------------------------------------------------------------------------------------
+# Universe  (edit here; group label is informational)
+# --------------------------------------------------------------------------------------
+UNIVERSE = {
+    &quot;Mega-cap (any sector)&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Semis &amp; AI hardware&quot;:   &quot;...&quot;,   # names hidden on this site
+    &quot;AI networking/optical/infra&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Power &amp; electrification&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Software &amp; security&quot;:   &quot;...&quot;,   # names hidden on this site
+    &quot;Internet, fintech &amp; consumer growth&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Healthcare growth&quot;:     &quot;...&quot;,   # names hidden on this site
+    &quot;New large listings&quot;:    &quot;...&quot;,   # names hidden on this site
+}
+# Sector tag per ticker (v1.1, P1). The groups above mix sectors (banks sit in Mega-cap, a card network in fintech),
+# so a sector move can hide from the group Cluster check. Coarse economic sectors, reporting only.
+SECTORS = {
+    &quot;Financials &amp; payments&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Semis &amp; storage&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Hardware, networking &amp; AI infra&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Software&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Internet, media &amp; adtech&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Consumer discretionary &amp; travel&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Consumer staples&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Healthcare&quot;: &quot;...&quot;,   # names hidden on this site
+    &quot;Industrials, power &amp; energy&quot;: &quot;...&quot;,   # names hidden on this site
+}
+SECTOR_OF = {t: s for s, v in SECTORS.items() for t in v.split()}
+SECTOR_NEAR = -0.03                               # &quot;Sector pressure&quot;: within 3% of a trigger counts (reporting only)
+CONTEXT = [&quot;SPY&quot;, &quot;QQQ&quot;, &quot;SMH&quot;, &quot;IGV&quot;]          # market context only, never signalled
+SPECULATIVE = {...}                    # pre-profit / high-vol: flagged in report
+
+# --------------------------------------------------------------------------------------
+# Signal parameters (calibrated 2026-09-23; see methodology doc for the evidence)
+# --------------------------------------------------------------------------------------
+P = dict(
+    bb_len=20, bb_k=2.0, rsi_slow=14, rsi_fast=5,
+    sig_z_break=-2.0,       # close at/below lower band (z&lt;=-2) today or yesterday
+    sig_z_today=-1.8,       # ...and still stretched today
+    sig_rsi_fast=15.0,      # RSI(5) washout (7.5 and 12.1 at the two lows)
+    sig_rsi_slow=35.0,      # RSI(14) oversold (32.1 and 27.6 at the two lows)
+    sig_volx=1.5,           # volume &gt;= 1.5x 20d avg on any of the last 3 sessions
+    mkt_stress_rsi=35.0,    # SPY RSI(14) below this = market-wide washout, not idiosyncratic
+    trend_ok=-0.10,         # grade A if close &gt; 200DMA * (1-10%)
+    knife_rsi_deep=20.0,    # a knife with RSI(14)&lt;=20 is deep capitulation -&gt; grade B
+    w_z=-1.75, w_rsi_slow=38.0, w_rsi_fast=20.0,   # watch threshold (&quot;setting up&quot;)
+    lookback_recent=15,     # sessions of signal follow-up
+)
+ALL_TICKERS = [t for g in UNIVERSE.values() for t in g.split()]
+GROUP_OF = {t: g for g, s in UNIVERSE.items() for t in s.split()}
+
+
+def sa_url(t: str) -&gt; str:
+    &quot;&quot;&quot;stockanalysis.com history page (fallback source).&quot;&quot;&quot;
+    t2 = t.lower().replace(&quot;-&quot;, &quot;.&quot;)
+    kind = &quot;etf&quot; if t in CONTEXT else &quot;stocks&quot;
+    return f&quot;https://stockanalysis.com/{kind}/{t2}/history/&quot;
+
+
+# --------------------------------------------------------------------------------------
+# Indicators
+# --------------------------------------------------------------------------------------
+def wilder_rsi(close: pd.Series, n: int) -&gt; pd.Series:
+    &quot;&quot;&quot;Classic Wilder RSI: SMA seed over the first n changes, then (prev*(n-1)+x)/n.&quot;&quot;&quot;
+    c = close.to_numpy(dtype=float)
+    out = np.full(len(c), np.nan)
+    if len(c) &lt;= n:
+        return pd.Series(out, index=close.index)
+    d = np.diff(c)
+    up, dn = np.clip(d, 0, None), np.clip(-d, 0, None)
+    ag, al = up[:n].mean(), dn[:n].mean()
+    out[n] = 100 - 100 / (1 + ag / al) if al &gt; 0 else 100.0
+    for i in range(n, len(d)):
+        ag = (ag * (n - 1) + up[i]) / n
+        al = (al * (n - 1) + dn[i]) / n
+        out[i + 1] = 100 - 100 / (1 + ag / al) if al &gt; 0 else 100.0
+    return pd.Series(out, index=close.index)
+
+
+def features(df: pd.DataFrame) -&gt; pd.DataFrame:
+    &quot;&quot;&quot;df: index=date, columns close, volume (split-adjusted). Returns feature frame.&quot;&quot;&quot;
+    c, v = df[&quot;close&quot;].astype(float), df[&quot;volume&quot;].astype(float)
+    f = pd.DataFrame(index=df.index)
+    f[&quot;close&quot;] = c
+    f[&quot;rsi14&quot;] = wilder_rsi(c, P[&quot;rsi_slow&quot;])
+    f[&quot;rsi5&quot;] = wilder_rsi(c, P[&quot;rsi_fast&quot;])
+    m = c.rolling(P[&quot;bb_len&quot;]).mean()
+    s = c.rolling(P[&quot;bb_len&quot;]).std(ddof=0)
+    f[&quot;sma20&quot;], f[&quot;sd20&quot;] = m, s
+    f[&quot;lower&quot;], f[&quot;upper&quot;] = m - P[&quot;bb_k&quot;] * s, m + P[&quot;bb_k&quot;] * s
+    f[&quot;z20&quot;] = (c - m) / s
+    f[&quot;pctB&quot;] = (c - f[&quot;lower&quot;]) / (f[&quot;upper&quot;] - f[&quot;lower&quot;])
+    f[&quot;zmin2&quot;] = f[&quot;z20&quot;].rolling(2, min_periods=1).min()
+    f[&quot;volx&quot;] = v / v.rolling(20).mean().shift(1)
+    f[&quot;volx_max3&quot;] = f[&quot;volx&quot;].rolling(3, min_periods=1).max()
+    f[&quot;sma50&quot;] = c.rolling(50).mean()
+    f[&quot;sma200&quot;] = c.rolling(200).mean()
+    f[&quot;d200&quot;] = c / f[&quot;sma200&quot;] - 1
+    f[&quot;sma200_slope&quot;] = f[&quot;sma200&quot;].pct_change(20)
+    f[&quot;hi52&quot;] = c.rolling(252, min_periods=120).max()
+    f[&quot;dd52&quot;] = c / f[&quot;hi52&quot;] - 1
+    f[&quot;ret1&quot;] = c.pct_change()
+    f[&quot;ret5&quot;] = c.pct_change(5)
+    f[&quot;sig60&quot;] = f[&quot;ret1&quot;].rolling(60, min_periods=30).std()
+    f[&quot;ret1_sig&quot;] = f[&quot;ret1&quot;] / f[&quot;sig60&quot;].shift(1)
+    return f
+
+
+def classify(f: pd.DataFrame, spy_rsi14: pd.Series, overrides: dict | None = None) -&gt; pd.DataFrame:
+    &quot;&quot;&quot;Vectorised tiering. Same function is used for live scans and for the base-rate backtest.&quot;&quot;&quot;
+    ov = overrides or {}
+    d200 = f[&quot;d200&quot;].copy()
+    slope_down = f[&quot;sma200_slope&quot;] &lt; 0
+    if ov.get(&quot;sma200&quot;) and d200.iloc[-1:].isna().all():           # fallback: 200DMA from stats page
+        d200.iloc[-1] = f[&quot;close&quot;].iloc[-1] / ov[&quot;sma200&quot;] - 1
+        if ov.get(&quot;sma50&quot;):
+            slope_down.iloc[-1] = ov[&quot;sma50&quot;] &lt; ov[&quot;sma200&quot;]          # proxy: 50DMA below 200DMA
+    spy = spy_rsi14.reindex(f.index).ffill()
+    pattern = ((f[&quot;zmin2&quot;] &lt;= P[&quot;sig_z_break&quot;]) &amp; (f[&quot;z20&quot;] &lt;= P[&quot;sig_z_today&quot;]) &amp;
+               (f[&quot;rsi5&quot;] &lt;= P[&quot;sig_rsi_fast&quot;]) &amp; (f[&quot;rsi14&quot;] &lt;= P[&quot;sig_rsi_slow&quot;]))
+    vol_ok = f[&quot;volx_max3&quot;] &gt;= P[&quot;sig_volx&quot;]
+    idio = spy &gt;= P[&quot;mkt_stress_rsi&quot;]
+    trend_known = d200.notna()
+    near_trend = d200 &gt; P[&quot;trend_ok&quot;]
+    knife = (d200 &lt;= P[&quot;trend_ok&quot;]) &amp; slope_down
+    deep = f[&quot;rsi14&quot;] &lt;= P[&quot;knife_rsi_deep&quot;]
+    full = pattern &amp; vol_ok
+    out = pd.DataFrame(index=f.index)
+    out[&quot;pattern&quot;], out[&quot;vol_ok&quot;], out[&quot;idio&quot;] = pattern, vol_ok, idio
+    tier = pd.Series(&quot;&quot;, index=f.index, dtype=object)
+    reason = pd.Series(&quot;&quot;, index=f.index, dtype=object)
+    # SIGNALS (idiosyncratic washouts)
+    a = full &amp; idio &amp; near_trend
+    b = full &amp; idio &amp; ~near_trend &amp; (~knife | deep) &amp; trend_known
+    tier[a], reason[a] = &quot;SIGNAL-A&quot;, &quot;washout, still near/above 200DMA&quot;
+    tier[b], reason[b] = &quot;SIGNAL-B&quot;, &quot;washout below 200DMA (higher drawdown risk)&quot;
+    u = full &amp; idio &amp; ~trend_known
+    tier[u], reason[u] = &quot;SIGNAL-?&quot;, &quot;washout; 200DMA unavailable -&gt; grade pending&quot;
+    # WATCH
+    def put(mask, t, r):
+        m = mask &amp; (tier == &quot;&quot;)
+        tier[m] = t; reason[m] = r
+    put(full &amp; idio &amp; knife &amp; ~deep, &quot;WATCH-KNIFE&quot;, &quot;washout but &gt;10% below a falling 200DMA&quot;)
+    put(full &amp; ~idio, &quot;WATCH-MARKET&quot;, &quot;washout during market-wide selloff (SPY RSI&lt;35)&quot;)
+    put(pattern &amp; ~vol_ok, &quot;WATCH&quot;, &quot;full pattern but no volume confirmation&quot;)
+    w = (f[&quot;z20&quot;] &lt;= P[&quot;w_z&quot;]) &amp; (f[&quot;rsi14&quot;] &lt;= P[&quot;w_rsi_slow&quot;]) &amp; (f[&quot;rsi5&quot;] &lt;= P[&quot;w_rsi_fast&quot;])
+    put(w, &quot;WATCH&quot;, &quot;setting up: near lower band, RSI falling&quot;)
+    out[&quot;tier&quot;], out[&quot;reason&quot;], out[&quot;d200_used&quot;] = tier, reason, d200
+    return out
+
+
+def prior_signal(tiers: pd.Series, lookback: int = 10, min_gap: int = 3):
+    &quot;&quot;&quot;v1.1 (P3): most recent SIGNAL day 3-10 sessions ago that is not part of today&#x27;s own contiguous SIGNAL run.
+    Returns (date, sessions_ago) or None. Used for the REPEAT flag: the name had 2+ sessions to bounce and is
+    flagged again (the day or two right after a signal are the same washout, so they are not tagged).&quot;&quot;&quot;
+    n = len(tiers)
+    if n &lt; 2:
+        return None
+    j = n - 1
+    if str(tiers.iloc[j]).startswith(&quot;SIGNAL&quot;):
+        while j &gt; 0 and str(tiers.iloc[j - 1]).startswith(&quot;SIGNAL&quot;):
+            j -= 1                                            # skip today&#x27;s own signal run
+    prev = tiers.iloc[max(0, n - 1 - lookback):min(j, n - min_gap)]
+    hits = prev[prev.astype(str).str.startswith(&quot;SIGNAL&quot;)]
+    if not len(hits):
+        return None
+    d = hits.index[-1]
+    return d, n - 1 - tiers.index.get_loc(d)
+
+
+# --------------------------------------------------------------------------------------
+# Trigger prices: price at next close that would complete the signal (volume aside)
+# --------------------------------------------------------------------------------------
+def rsi_trigger_price(close: pd.Series, n: int, target: float) -&gt; float:
+    c = close.to_numpy(dtype=float)
+    d = np.diff(c)
+    up, dn = np.clip(d, 0, None), np.clip(-d, 0, None)
+    ag, al = up[:n].mean(), dn[:n].mean()
+    for i in range(n, len(d)):
+        ag = (ag * (n - 1) + up[i]) / n
+        al = (al * (n - 1) + dn[i]) / n
+    ag2 = ag * (n - 1) / n                                  # next bar is a down bar
+    need_al = ag2 * (100 - target) / target
+    loss = n * need_al - (n - 1) * al
+    return float(c[-1] - max(loss, 0.0))
+
+
+def z_trigger_price(close: pd.Series, z: float, n: int = 20) -&gt; float:
+    &quot;&quot;&quot;Highest next-close price at which the 20d z-score (window incl. that price) is &lt;= z.&quot;&quot;&quot;
+    w = close.to_numpy(dtype=float)[-(n - 1):]          # tomorrow&#x27;s window = last 19 closes + new price
+    def zval(p):
+        x = np.append(w, p); return (p - x.mean()) / x.std()
+    lo, hi = close.iloc[-1] * 0.3, close.iloc[-1] * 1.5
+    if zval(lo) &gt; z:
+        return float(&quot;nan&quot;)
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if zval(mid) &lt;= z: lo = mid
+        else: hi = mid
+    return float(lo)
+
+
+def trigger_price(close: pd.Series) -&gt; float:
+    return min(z_trigger_price(close, P[&quot;sig_z_break&quot;]),
+               rsi_trigger_price(close, P[&quot;rsi_fast&quot;], P[&quot;sig_rsi_fast&quot;]),
+               rsi_trigger_price(close, P[&quot;rsi_slow&quot;], P[&quot;sig_rsi_slow&quot;]))
+
+
+# --------------------------------------------------------------------------------------
+# Data
+# --------------------------------------------------------------------------------------
+class DataSourceBlocked(Exception):
+    pass
+
+
+def fetch_yahoo(tickers: list[str]) -&gt; dict[str, pd.DataFrame]:
+    import yfinance as yf
+    data, errs = {}, {}
+    raw = yf.download(tickers, period=&quot;2y&quot;, interval=&quot;1d&quot;, auto_adjust=True, progress=False,
+                      group_by=&quot;ticker&quot;, threads=True)
+    for t in tickers:
+        try:
+            g = raw[t][[&quot;Close&quot;, &quot;Volume&quot;]].dropna()
+            g.columns = [&quot;close&quot;, &quot;volume&quot;]
+            if len(g) == 0:
+                errs[t] = &quot;no rows&quot;; continue
+            data[t] = g
+        except Exception as e:  # noqa
+            errs[t] = f&quot;{type(e).__name__}&quot;
+    if len(data) &lt; 0.5 * len(tickers):
+        raise DataSourceBlocked(f&quot;Yahoo returned data for {len(data)}/{len(tickers)} tickers&quot;)
+    return data
+
+
+def load_csvdir(path: str, tickers: list[str]) -&gt; tuple[dict[str, pd.DataFrame], dict[str, str]]:
+    &quot;&quot;&quot;Fallback loader. Accepts &#x27;date,close,volume&#x27; or &#x27;date,close,adjclose,volume&#x27; rows (any order, header optional).
+    A row whose adjclose is &#x27;-&#x27; is the source&#x27;s live/unfinalised bar: it is DROPPED (never scored as a close).&quot;&quot;&quot;
+    data, dropped = {}, {}
+    for t in tickers:
+        fp = os.path.join(path, f&quot;{t}.csv&quot;)
+        if not os.path.exists(fp):
+            continue
+        rows = [ln.strip().strip(&quot;`&quot;).split(&quot;,&quot;) for ln in open(fp) if ln.strip() and not ln.startswith((&quot;#&quot;, &quot;`&quot;))]
+        rows = [r for r in rows if r and r[0][:4].isdigit()]
+        recs = []
+        for r in rows:
+            if len(r) == 4:
+                d, c, adj, v = r
+                if adj.strip() in (&quot;-&quot;, &quot;&quot;, &quot;—&quot;):
+                    dropped[t] = d; continue
+            elif len(r) == 3:
+                d, c, v = r
+            else:
+                continue
+            recs.append((d.strip(), c.strip(), v.strip()))
+        g = pd.DataFrame(recs, columns=[&quot;date&quot;, &quot;close&quot;, &quot;volume&quot;])
+        g[&quot;date&quot;] = pd.to_datetime(g[&quot;date&quot;], errors=&quot;coerce&quot;)
+        g[&quot;close&quot;] = pd.to_numeric(g[&quot;close&quot;], errors=&quot;coerce&quot;)
+        g[&quot;volume&quot;] = pd.to_numeric(g[&quot;volume&quot;].str.replace(&quot;,&quot;, &quot;&quot;), errors=&quot;coerce&quot;)
+        data[t] = g.dropna().sort_values(&quot;date&quot;).drop_duplicates(&quot;date&quot;).set_index(&quot;date&quot;)
+    return data, dropped
+
+
+def load_quotes(fp: str) -&gt; dict[str, tuple]:
+    &quot;&quot;&quot;quotes.csv rows: TICKER,YYYY-MM-DD,close,volume  (from each quote page&#x27;s &#x27;At close&#x27; line).&quot;&quot;&quot;
+    q = {}
+    for ln in open(fp):
+        p = [x.strip() for x in ln.strip().split(&quot;,&quot;)]
+        if len(p) == 4 and p[1][:4].isdigit():
+            try:
+                q[p[0].upper()] = (pd.Timestamp(p[1]), float(p[2]), float(p[3].replace(&quot;_&quot;, &quot;&quot;)))
+            except ValueError:
+                pass
+    return q
+
+
+def apply_quotes(data: dict, quotes: dict) -&gt; None:
+    for t, (d, c, v) in quotes.items():
+        if t in data:
+            g = data[t]
+            g = g[g.index &lt; d]
+            data[t] = pd.concat([g, pd.DataFrame({&quot;close&quot;: [c], &quot;volume&quot;: [v]}, index=[d])])
+
+
+def plan(args):
+    &quot;&quot;&quot;Fallback step 2: tickers that need today&#x27;s quote page: on a list at the prior close, signalled in the last 15 sessions, or within a 5-sigma one-day move of the trigger.&quot;&quot;&quot;
+    data, _ = load_csvdir(args.csvdir, ALL_TICKERS + CONTEXT)
+    spy_rsi = features(data[&quot;SPY&quot;])[&quot;rsi14&quot;] if &quot;SPY&quot; in data else None
+    need, far = list(CONTEXT), []                   # v1.1 (P4a): always quote all four context ETFs
+    for t in ALL_TICKERS:
+        g = data.get(t)
+        if g is None or len(g) &lt; 30:
+            continue
+        f = features(g)
+        cl = classify(f, spy_rsi) if spy_rsi is not None else None
+        sig = f[&quot;sig60&quot;].iloc[-1]
+        dist = trigger_price(g[&quot;close&quot;]) / g[&quot;close&quot;].iloc[-1] - 1
+        active = cl is not None and (cl[&quot;tier&quot;].iloc[-1] != &quot;&quot; or
+                                     cl[&quot;tier&quot;].iloc[-P[&quot;lookback_recent&quot;] - 1:].str.startswith(&quot;SIGNAL&quot;).any())
+        if active or dist &gt;= -5 * sig:
+            need.append(t)
+        else:
+            far.append(t)
+    print(&quot;QUOTES_NEEDED: &quot; + &quot; &quot;.join(need))
+    print(f&quot;NOT_IN_REACH ({len(far)}): &quot; + &quot; &quot;.join(far))
+
+
+def validate(t: str, g: pd.DataFrame, ref_last: pd.Timestamp | None) -&gt; str | None:
+    if g is None or len(g) == 0:
+        return &quot;no data returned&quot;
+    if len(g) &lt; 40:
+        return f&quot;only {len(g)} rows (need &gt;= 40)&quot;
+    gaps = g.index.to_series().diff().dt.days
+    if (gaps &gt; 6).any():
+        return f&quot;gap in dates ({int(gaps.max())} calendar days) -- rows likely dropped&quot;
+    ratio = (g[&quot;close&quot;] / g[&quot;close&quot;].shift(1)).dropna()
+    for lvl in (0.5, 1/3, 0.25, 0.2, 0.1, 0.05, 2, 3, 4, 5, 10, 20):
+        hit = ratio[(ratio / lvl - 1).abs() &lt; 0.015]
+        if len(hit) and abs(lvl - 1) &gt; 0.4:
+            return f&quot;split-like price jump on {hit.index[0].date()} (x{hit.iloc[0]:.3f}) -- series may be unadjusted&quot;
+    v = g[&quot;volume&quot;]
+    if len(v) &gt; 21 and v.iloc[-1] &lt; 0.25 * v.iloc[-21:-1].median():
+        return f&quot;last bar volume {v.iloc[-1]:,.0f} is &lt;25% of normal -- possibly a partial/intraday bar&quot;
+    if ref_last is not None and g.index[-1] &lt; ref_last:
+        return f&quot;stale: last bar {g.index[-1].date()} vs market {ref_last.date()}&quot;
+    return None
+
+
+# --------------------------------------------------------------------------------------
+# Report
+# --------------------------------------------------------------------------------------
+def fmt(x, nd=1, pct=False):
+    if x is None or (isinstance(x, float) and (math.isnan(x) or math.isinf(x))):
+        return &quot;n/a&quot;
+    return f&quot;{x*100:+.{nd}f}%&quot; if pct else f&quot;{x:.{nd}f}&quot;
+
+
+BASE_RATES = [  # computed 2026-09-23 with this file&#x27;s classify(); S&amp;P 500 point-in-time members, 2008-01 .. 2026-09-18,
+                # entry = next session&#x27;s open, first day of each episode only (10-session de-dupe)
+    (&quot;SIGNAL-A&quot;, &quot;5,424&quot;, &quot;54.7% (57.6% since 2020)&quot;, &quot;+0.46%&quot;, &quot;-0.02% (t=-0.3)&quot;, &quot;-2.9%&quot;, &quot;-9.2%&quot;),
+    (&quot;SIGNAL-B&quot;, &quot;1,298&quot;, &quot;54.7%&quot;, &quot;+0.31%&quot;, &quot;+0.19% (t=0.7)&quot;, &quot;-4.4%&quot;, &quot;-15.3% (-20.1% since 2020)&quot;),
+    (&quot;WATCH-KNIFE&quot;, &quot;2,449&quot;, &quot;53.5%&quot;, &quot;+0.30%&quot;, &quot;-0.06% (t=-0.3)&quot;, &quot;-4.5%&quot;, &quot;-15.1%&quot;),
+    (&quot;WATCH-MARKET&quot;, &quot;5,233&quot;, &quot;54.9% (49.6% since 2020)&quot;, &quot;-0.02%&quot;, &quot;+0.55% (t=1.7)&quot;, &quot;-4.8%&quot;, &quot;-17.2% (-22.2% since 2020)&quot;),
+    (&quot;Any S&amp;P 500 stock, any day&quot;, &quot;2.1M&quot;, &quot;55.1%&quot;, &quot;+0.50%&quot;, &quot;0&quot;, &quot;-2.9%&quot;, &quot;-9.7%&quot;),
+]
+BASE_HDR = [&quot;Tier&quot;, &quot;Events&quot;, &quot;Up after 10 sessions&quot;, &quot;Avg 10-session return&quot;, &quot;Avg vs SPY&quot;, &quot;Median worst dip (10 sessions)&quot;, &quot;Worst-decile dip&quot;]
+
+
+def run(args):
+    tickers = ALL_TICKERS + CONTEXT
+    overrides = json.load(open(args.overrides)) if args.overrides else {}
+    source = &quot;Yahoo Finance (yfinance)&quot;
+    if args.csvdir:
+        data, dropped = load_csvdir(args.csvdir, tickers); source = &quot;stockanalysis.com via WebFetch (fallback)&quot;
+        if args.quotes:
+            quotes = load_quotes(args.quotes); apply_quotes(data, quotes)
+            source += f&quot; (history to prior close + today&#x27;s &#x27;At close&#x27; quote for {len(quotes)} tickers)&quot;
+        elif dropped:
+            source += f&quot; — today&#x27;s unfinalised bar dropped for {len(dropped)} tickers (scan is as of the last final close)&quot;
+    else:
+        try:
+            data = fetch_yahoo(tickers)
+        except DataSourceBlocked as e:
+            print(f&quot;DATA_SOURCE_BLOCKED: {e}&quot;, file=sys.stderr); sys.exit(3)
+        except Exception as e:  # network/proxy errors
+            print(f&quot;DATA_SOURCE_BLOCKED: {type(e).__name__}: {e}&quot;, file=sys.stderr); sys.exit(3)
+    if &quot;SPY&quot; not in data or validate(&quot;SPY&quot;, data[&quot;SPY&quot;], None):
+        print(&quot;DATA_SOURCE_BLOCKED: SPY missing/invalid -- cannot establish market date/context&quot;, file=sys.stderr); sys.exit(3)
+
+    ref_last = data[&quot;SPY&quot;].index[-1]
+    spyf = features(data[&quot;SPY&quot;])
+    spy_rsi = spyf[&quot;rsi14&quot;]
+    ctx = {}
+    for t in CONTEXT:
+        if t in data and validate(t, data[t], ref_last) is None:
+            ctx[t] = features(data[t]).iloc[-1]
+
+    rows, issues, recent, far = [], [], [], []
+    for t in ALL_TICKERS:
+        g = data.get(t)
+        if args.quotes and g is not None and g.index[-1] &lt; ref_last and t not in quotes:
+            far.append(t); continue        # fallback: &gt;5 sigma from trigger as of prior close -&gt; not quoted today
+        err = validate(t, g, ref_last) if g is not None else &quot;not fetched&quot;
+        if err:
+            issues.append((t, err)); continue
+        f = features(g)
+        cl = classify(f, spy_rsi, overrides.get(t))
+        last, c = f.iloc[-1], cl.iloc[-1]
+        trig = trigger_price(g[&quot;close&quot;]) if len(g) &gt;= 25 else float(&quot;nan&quot;)
+        big = f[&quot;ret1&quot;].iloc[-60:].abs()
+        note = f&quot;; note {big.max():.0%} 1-day move on {big.idxmax().date()}&quot; if big.max() &gt; 0.30 else &quot;&quot;
+        rep = prior_signal(cl[&quot;tier&quot;]) if c[&quot;tier&quot;] else None          # v1.1 (P3)
+        rnote = f&quot;; REPEAT: signalled {rep[0].date()} ({rep[1]} sessions ago)&quot; if rep else &quot;&quot;
+        rows.append(dict(
+            ticker=t, group=GROUP_OF[t], sector=SECTOR_OF.get(t, &quot;Unassigned&quot;), repeat=str(rep[0].date()) if rep else &quot;&quot;,
+            tier=c[&quot;tier&quot;], reason=c[&quot;reason&quot;] + rnote + note, close=last[&quot;close&quot;],
+            ret1=last[&quot;ret1&quot;], ret5=last[&quot;ret5&quot;], rsi14=last[&quot;rsi14&quot;], rsi5=last[&quot;rsi5&quot;], z20=last[&quot;z20&quot;],
+            pctB=last[&quot;pctB&quot;], lower=last[&quot;lower&quot;], sma20=last[&quot;sma20&quot;], volx=last[&quot;volx&quot;], volx3=last[&quot;volx_max3&quot;],
+            d200=c[&quot;d200_used&quot;], dd52=last[&quot;dd52&quot;], ret1_sig=last[&quot;ret1_sig&quot;],
+            shock=bool(abs(last[&quot;ret1_sig&quot;]) &gt;= 3.5 and last[&quot;volx&quot;] &gt;= 2.5),
+            trigger=trig, trigger_dist=trig / last[&quot;close&quot;] - 1 if trig == trig else float(&quot;nan&quot;),
+            spec=t in SPECULATIVE, bars=len(g), needs_200d=bool(pd.isna(c[&quot;d200_used&quot;]))))
+        sig = cl[&quot;tier&quot;].str.startswith(&quot;SIGNAL&quot;)
+        n = P[&quot;lookback_recent&quot;]
+        for i in range(max(1, len(f) - n - 1), len(f) - 1):
+            if not sig.iloc[i] or sig.iloc[i - 1]:
+                continue                                          # first day of each signal run only
+            after = f[&quot;close&quot;].iloc[i + 1:]
+            recent.append(dict(ticker=t, date=str(f.index[i].date()), tier=cl[&quot;tier&quot;].iloc[i], sig_close=f[&quot;close&quot;].iloc[i],
+                               last=last[&quot;close&quot;], ret_since=last[&quot;close&quot;] / f[&quot;close&quot;].iloc[i] - 1,
+                               worst_since=after.min() / f[&quot;close&quot;].iloc[i] - 1,
+                               hit_mid=bool((after &gt;= f[&quot;sma20&quot;].iloc[i + 1:]).any()), sessions=len(after)))
+
+    df = pd.DataFrame(rows)
+    order = {&quot;SIGNAL-A&quot;: 0, &quot;SIGNAL-B&quot;: 1, &quot;SIGNAL-?&quot;: 2, &quot;WATCH-KNIFE&quot;: 3, &quot;WATCH-MARKET&quot;: 4, &quot;WATCH&quot;: 5, &quot;&quot;: 9}
+    df[&quot;o&quot;] = df[&quot;tier&quot;].map(order)
+    df = df.sort_values([&quot;o&quot;, &quot;rsi5&quot;]).drop(columns=&quot;o&quot;)
+    sigs = df[df.tier.str.startswith(&quot;SIGNAL&quot;)]
+    watch = df[df.tier.str.startswith(&quot;WATCH&quot;)]
+    near = df[(df.tier == &quot;&quot;) &amp; (df.trigger_dist &gt; -0.06)].sort_values(&quot;trigger_dist&quot;, ascending=False).head(5)
+    washouts = pd.concat([sigs, watch[watch.tier.isin([&quot;WATCH-KNIFE&quot;, &quot;WATCH-MARKET&quot;])]])
+    clusters = {g: v for g, v in washouts.groupby(&quot;group&quot;).ticker.apply(list).items() if len(v) &gt;= 3}
+    # v1.1 (P1): the same Cluster check on sectors, plus &quot;Sector pressure&quot;: 3+ names in one sector that are
+    # signalled, on watch, or within SECTOR_NEAR of a trigger (catches slow sector drifts the washout count misses)
+    sector_clusters = {s: v for s, v in washouts.groupby(&quot;sector&quot;).ticker.apply(list).items() if len(v) &gt;= 3}
+    pressed = pd.concat([sigs, watch, df[(df.tier == &quot;&quot;) &amp; (df.trigger_dist &gt; SECTOR_NEAR)]])
+    sector_pressure = {s: v for s, v in pressed.groupby(&quot;sector&quot;).ticker.apply(list).items()
+                       if len(v) &gt;= 3 and s not in sector_clusters}
+    denom = len(df) + len(far)                  # names not re-quoted (fallback) are far from the band by construction
+    breadth_bb = float((df.z20 &lt;= -2).sum() / denom) if denom else float(&quot;nan&quot;)
+    breadth_rsi = float((df.rsi14 &lt;= 30).sum() / denom) if denom else float(&quot;nan&quot;)
+    stress = bool(spy_rsi.iloc[-1] &lt; P[&quot;mkt_stress_rsi&quot;])
+    today_et = pd.Timestamp.now(tz=&quot;America/New_York&quot;).normalize().tz_localize(None)
+    R = dict(asof=str(ref_last.date()), new_session=bool(ref_last &gt;= today_et), source=source, version=VERSION,
+             scored=len(df), universe=len(ALL_TICKERS), spy_rsi14=float(spy_rsi.iloc[-1]), stress=stress,
+             breadth_bb=breadth_bb, breadth_rsi=breadth_rsi, clusters=clusters,
+             sector_clusters=sector_clusters, sector_pressure=sector_pressure,
+             ctx={t: {k: float(r[k]) for k in (&quot;close&quot;, &quot;rsi14&quot;, &quot;rsi5&quot;, &quot;z20&quot;, &quot;d200&quot;)} for t, r in ctx.items()},
+             signals=sigs.to_dict(&quot;records&quot;), watch=watch.to_dict(&quot;records&quot;), near=near.to_dict(&quot;records&quot;),
+             recent=sorted(recent, key=lambda x: x[&quot;date&quot;], reverse=True), issues=issues, far=far)
+    subj = f&quot;[MR Scan] {R[&#x27;asof&#x27;]} — &quot;
+    subj += (f&quot;{len(sigs)} signal{&#x27;s&#x27; if len(sigs) != 1 else &#x27;&#x27;} ({&#x27;, &#x27;.join(sigs.ticker)})&quot; if len(sigs) else &quot;no signals&quot;)
+    subj += f&quot; · watch {len(watch)}&quot;
+    R[&quot;subject&quot;] = subj
+    os.makedirs(&quot;out&quot;, exist_ok=True)
+    clean = lambda o: None if isinstance(o, float) and o != o else (float(o) if isinstance(o, np.floating) else (bool(o) if isinstance(o, np.bool_) else str(o)))
+    json.dump(R, open(&quot;out/report.json&quot;, &quot;w&quot;), default=clean, indent=1)
+    open(&quot;out/report.md&quot;, &quot;w&quot;).write(render_md(R))
+    open(&quot;out/email.html&quot;, &quot;w&quot;).write(render_html(R))
+    print(render_md(R))
+    print(f&quot;\nSUBJECT: {subj}&quot;)
+    need = [r[&quot;ticker&quot;] for r in R[&quot;signals&quot;] + R[&quot;watch&quot;] if r[&quot;needs_200d&quot;]]
+    if need:
+        print(&quot;NEEDS_200D: &quot; + &quot; &quot;.join(need))
+
+
+def _cols():
+    return [&quot;Ticker&quot;, &quot;Tier&quot;, &quot;Close&quot;, &quot;1d&quot;, &quot;5d&quot;, &quot;RSI14&quot;, &quot;RSI5&quot;, &quot;BB z&quot;, &quot;%B&quot;, &quot;Vol× (3d max)&quot;, &quot;vs 200DMA&quot;, &quot;Off 52w high&quot;, &quot;Sector&quot;, &quot;Why&quot;]
+
+
+def _row(r):
+    return [r[&quot;ticker&quot;] + (&quot; (spec)&quot; if r[&quot;spec&quot;] else &quot;&quot;), r[&quot;tier&quot;], f&quot;{r[&#x27;close&#x27;]:.2f}&quot;, fmt(r[&quot;ret1&quot;], 1, True),
+            fmt(r[&quot;ret5&quot;], 1, True), fmt(r[&quot;rsi14&quot;]), fmt(r[&quot;rsi5&quot;]), fmt(r[&quot;z20&quot;], 2), fmt(r[&quot;pctB&quot;], 2),
+            fmt(r[&quot;volx3&quot;], 1), fmt(r[&quot;d200&quot;], 1, True), fmt(r[&quot;dd52&quot;], 1, True), r.get(&quot;sector&quot;, &quot;&quot;), r[&quot;reason&quot;]]
+
+
+def _sector_lines(R):
+    &quot;&quot;&quot;v1.1 (P1): sector Cluster and Sector pressure lines (plain text).&quot;&quot;&quot;
+    out = []
+    if R.get(&quot;sector_clusters&quot;):
+        out.append(&quot;SECTOR CLUSTER (3+ washouts in one sector — a sector move, not stock-specific): &quot; +
+                   &quot;; &quot;.join(f&quot;{s}: {&#x27;, &#x27;.join(v)}&quot; for s, v in R[&quot;sector_clusters&quot;].items()))
+    if R.get(&quot;sector_pressure&quot;):
+        out.append(f&quot;Sector pressure (3+ names in one sector signalled, on watch, or within {abs(SECTOR_NEAR):.0%} of a trigger — &quot;
+                   &quot;check the sector before treating any one name as stock-specific): &quot; +
+                   &quot;; &quot;.join(f&quot;{s}: {&#x27;, &#x27;.join(v)}&quot; for s, v in R[&quot;sector_pressure&quot;].items()))
+    return out
+
+
+def _trig(r):
+    met = r[&quot;tier&quot;].startswith(&quot;SIGNAL&quot;) or r[&quot;tier&quot;] in (&quot;WATCH-KNIFE&quot;, &quot;WATCH-MARKET&quot;)
+    if not met and &quot;no volume&quot; in r[&quot;reason&quot;]:
+        return [r[&quot;ticker&quot;], f&quot;{r[&#x27;close&#x27;]:.2f}&quot;, f&quot;{r[&#x27;lower&#x27;]:.2f}&quot;, f&quot;{r[&#x27;sma20&#x27;]:.2f}&quot;, &quot;price met; needs ≥1.5× volume&quot;, &quot;—&quot;]
+    t = &quot;met today&quot; if met else (f&quot;{r[&#x27;trigger&#x27;]:.2f}&quot; if r[&quot;trigger&quot;] == r[&quot;trigger&quot;] else &quot;n/a&quot;)
+    return [r[&quot;ticker&quot;], f&quot;{r[&#x27;close&#x27;]:.2f}&quot;, f&quot;{r[&#x27;lower&#x27;]:.2f}&quot;, f&quot;{r[&#x27;sma20&#x27;]:.2f}&quot;, t,
+            &quot;—&quot; if met else fmt(r[&quot;trigger_dist&quot;], 1, True)]
+
+
+TRIG_HDR = [&quot;Ticker&quot;, &quot;Close&quot;, &quot;Lower band&quot;, &quot;Mid band (SMA20)&quot;, &quot;Signal trigger (close at or below)&quot;, &quot;Distance&quot;]
+REC_HDR = [&quot;Ticker&quot;, &quot;Signal date&quot;, &quot;Tier&quot;, &quot;Signal close&quot;, &quot;Last&quot;, &quot;Since signal&quot;, &quot;Worst close since&quot;, &quot;Reached mid-band?&quot;, &quot;Sessions&quot;]
+
+
+def _rec(r):
+    return [r[&quot;ticker&quot;], r[&quot;date&quot;], r[&quot;tier&quot;], f&quot;{r[&#x27;sig_close&#x27;]:.2f}&quot;, f&quot;{r[&#x27;last&#x27;]:.2f}&quot;, fmt(r[&quot;ret_since&quot;], 1, True),
+            fmt(r[&quot;worst_since&quot;], 1, True), &quot;yes&quot; if r[&quot;hit_mid&quot;] else &quot;no&quot;, str(r[&quot;sessions&quot;])]
+
+
+def _regime(R):
+    s = (f&quot;SPY RSI14 {R[&#x27;spy_rsi14&#x27;]:.1f} — &quot; + (&quot;MARKET-WIDE STRESS: single-stock washouts are routed to WATCH-MARKET.&quot;
+         if R[&quot;stress&quot;] else &quot;idiosyncratic regime: single-stock washouts are eligible for SIGNAL.&quot;))
+    s += f&quot; Breadth: {R[&#x27;breadth_bb&#x27;]:.0%} of the universe closed below its lower band; {R[&#x27;breadth_rsi&#x27;]:.0%} have RSI14 ≤ 30.&quot;
+    b = R[&quot;breadth_bb&quot;]
+    if b &gt;= 0.15:
+        s += (&quot; BROAD FLUSH: when 15%+ of large caps break their lower band together, signals have historically done better &quot;
+              &quot;(up after 10 sessions 58%, average +0.75%) than isolated ones.&quot;)
+    elif b &lt; 0.10 and (R[&quot;signals&quot;] or R[&quot;watch&quot;]):
+        s += (&quot; ISOLATED: a washout in only a few names is usually stock-specific news. Historically those signals were up &quot;
+              &quot;after 10 sessions only 52% of the time (average about 0%), so the news check decides.&quot;)
+    return s
+
+
+def render_md(R):
+    L = [f&quot;# Mean-Reversion Washout Scan — {R[&#x27;asof&#x27;]} close&quot;,
+         f&quot;Data: {R[&#x27;source&#x27;]} | Scored {R[&#x27;scored&#x27;]}/{R[&#x27;universe&#x27;]} | v{R[&#x27;version&#x27;]}&quot; +
+         (f&quot; | {len(R[&#x27;far&#x27;])} names were more than a 5-sigma move from a trigger at the prior close, so they were not re-quoted today&quot; if R[&#x27;far&#x27;] else &quot;&quot;), &quot;&quot;, _regime(R)]
+    if R[&quot;clusters&quot;]:
+        L.append(&quot;CLUSTER (3+ washouts in one group — a sector/factor move, not stock-specific): &quot; +
+                 &quot;; &quot;.join(f&quot;{g}: {&#x27;, &#x27;.join(v)}&quot; for g, v in R[&quot;clusters&quot;].items()))
+    L += _sector_lines(R)
+    L.append(&quot;\n&lt;!--ANALYST--&gt;\n&quot;)
+    def tab(hdr, rows):
+        L.append(&quot;| &quot; + &quot; | &quot;.join(hdr) + &quot; |&quot;); L.append(&quot;|&quot; + &quot;---|&quot; * len(hdr))
+        for r in rows: L.append(&quot;| &quot; + &quot; | &quot;.join(r) + &quot; |&quot;)
+        L.append(&quot;&quot;)
+    L.append(f&quot;## Signals ({len(R[&#x27;signals&#x27;])})&quot;); tab(_cols(), [_row(r) for r in R[&quot;signals&quot;]]) if R[&quot;signals&quot;] else L.append(&quot;None.\n&quot;)
+    L.append(f&quot;## Watch ({len(R[&#x27;watch&#x27;])})&quot;); tab(_cols(), [_row(r) for r in R[&quot;watch&quot;]]) if R[&quot;watch&quot;] else L.append(&quot;None.\n&quot;)
+    if R[&quot;signals&quot;] or R[&quot;watch&quot;]:
+        L.append(&quot;### Trigger prices&quot;); tab(TRIG_HDR, [_trig(r) for r in R[&quot;signals&quot;] + R[&quot;watch&quot;]])
+    if R[&quot;near&quot;]:
+        L.append(&quot;Closest to triggering: &quot; + &quot;, &quot;.join(f&quot;{r[&#x27;ticker&#x27;]} ≤{r[&#x27;trigger&#x27;]:.2f} ({fmt(r[&#x27;trigger_dist&#x27;],1,True)})&quot; for r in R[&quot;near&quot;]) + &quot;\n&quot;)
+    L.append(f&quot;## Signal follow-up (last {P[&#x27;lookback_recent&#x27;]} sessions)&quot;)
+    tab(REC_HDR, [_rec(r) for r in R[&quot;recent&quot;]]) if R[&quot;recent&quot;] else L.append(&quot;None.\n&quot;)
+    L.append(&quot;## Market context&quot;); tab([&quot;ETF&quot;, &quot;Close&quot;, &quot;RSI14&quot;, &quot;RSI5&quot;, &quot;BB z&quot;, &quot;vs 200DMA&quot;],
+        [[t, f&quot;{c[&#x27;close&#x27;]:.2f}&quot;, fmt(c[&#x27;rsi14&#x27;]), fmt(c[&#x27;rsi5&#x27;]), fmt(c[&#x27;z20&#x27;], 2), fmt(c[&#x27;d200&#x27;], 1, True)] for t, c in R[&quot;ctx&quot;].items()])
+    L.append(&quot;## Data issues (not scored, never filled)&quot;); L.append(&quot;\n&quot;.join(f&quot;- {t}: {e}&quot; for t, e in R[&quot;issues&quot;]) or &quot;None.&quot;)
+    return &quot;\n&quot;.join(L)
+
+
+def render_html(R):
+    import html as H
+    E = H.escape
+    def tab(hdr, rows):
+        # Gmail strips classes, so styling is inline (cellpadding + row backgrounds survive every client)
+        h = (&#x27;&lt;table cellpadding=&quot;4&quot; cellspacing=&quot;0&quot; border=&quot;1&quot; bordercolor=&quot;#e3e3e3&quot; style=&quot;border-collapse:collapse;margin:6px 0 14px;font-size:12px;white-space:nowrap&quot;&gt;&lt;tr&gt;&#x27; +
+             &quot;&quot;.join(f&#x27;&lt;th align=&quot;left&quot; style=&quot;background:#f3f3f3;border-bottom:2px solid #999;white-space:nowrap&quot;&gt;{E(x)}&lt;/th&gt;&#x27; for x in hdr) + &quot;&lt;/tr&gt;&quot;)
+        for r in rows:
+            bg = &quot;#fdecec&quot; if str(r[1]).startswith(&quot;SIGNAL&quot;) else (&quot;#fff8e1&quot; if str(r[1]).startswith(&quot;WATCH&quot;) else &quot;&quot;)
+            h += (f&#x27;&lt;tr style=&quot;background:{bg}&quot;&gt;&#x27; if bg else &quot;&lt;tr&gt;&quot;) + &quot;&quot;.join(
+                f&quot;&lt;td&gt;{E(str(x))}&lt;/td&gt;&quot; for x in r) + &quot;&lt;/tr&gt;&quot;
+        return h + &quot;&lt;/table&gt;&quot;
+    watch = R[&quot;watch&quot;][:15]
+    more = len(R[&quot;watch&quot;]) - len(watch)
+    B = [&quot;&lt;html&gt;&lt;head&gt;&lt;style&gt;body{font-family:-apple-system,Segoe UI,Arial,sans-serif;color:#222}&quot;
+         &quot;table{border-collapse:collapse;margin:6px 0 14px}th,td{padding:3px 7px;font-size:12px;border-bottom:1px solid #e3e3e3;white-space:nowrap;text-align:left}&quot;
+         &quot;th{background:#f3f3f3;border-bottom:2px solid #999}tr.s td{background:#fdecec}tr.w td{background:#fff8e1}&quot;
+         &quot;.m{font-size:12px;color:#666}.f{font-size:11px;color:#777}h3{margin:16px 0 4px}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&quot;
+         &quot;&lt;div style=&#x27;font-family:-apple-system,Segoe UI,Arial,Helvetica,sans-serif;color:#222&#x27;&gt;&quot;,
+         f&quot;&lt;h2 style=\&quot;margin:0\&quot;&gt;Mean-Reversion Washout Scan — {R[&#x27;asof&#x27;]} close&lt;/h2&gt;&quot;,
+         f&quot;&lt;div style=&#x27;font-size:12px;color:#666&#x27;&gt;Data: {E(R[&#x27;source&#x27;])} · scored {R[&#x27;scored&#x27;]}/{R[&#x27;universe&#x27;]} · scanner v{R[&#x27;version&#x27;]}&quot; +
+         (f&quot; · {len(R[&#x27;far&#x27;])} names more than a 5-sigma move from a trigger at the prior close were not re-quoted today&quot; if R[&#x27;far&#x27;] else &quot;&quot;) + &quot;&lt;/div&gt;&quot;,
+         f&quot;&lt;p style=\&quot;font-size:13px\&quot;&gt;{E(_regime(R))}&lt;/p&gt;&quot;]
+    if R[&quot;clusters&quot;]:
+        B.append(&quot;&lt;p style=\&quot;font-size:13px;color:#b00020\&quot;&gt;&lt;b&gt;Cluster&lt;/b&gt; (3+ washouts in one group — a sector/factor move, not stock-specific): &quot; +
+                 E(&quot;; &quot;.join(f&quot;{g}: {&#x27;, &#x27;.join(v)}&quot; for g, v in R[&quot;clusters&quot;].items())) + &quot;&lt;/p&gt;&quot;)
+    for s in _sector_lines(R):
+        B.append(f&quot;&lt;p style=\&quot;font-size:13px;color:{&#x27;#b00020&#x27; if s.startswith(&#x27;SECTOR CLUSTER&#x27;) else &#x27;#8a5a00&#x27;}\&quot;&gt;{E(s)}&lt;/p&gt;&quot;)
+    B.append(&quot;&lt;!--ANALYST--&gt;&quot;)
+    B.append(f&quot;&lt;h3 style=&#x27;margin:16px 0 4px&#x27;&gt;Signals ({len(R[&#x27;signals&#x27;])})&lt;/h3&gt;&quot; + (tab(_cols(), [_row(r) for r in R[&quot;signals&quot;]]) if R[&quot;signals&quot;] else &quot;&lt;p&gt;None.&lt;/p&gt;&quot;))
+    B.append(f&quot;&lt;h3 style=&#x27;margin:16px 0 4px&#x27;&gt;Watch ({len(R[&#x27;watch&#x27;])})&lt;/h3&gt;&quot; + (tab(_cols(), [_row(r) for r in watch]) if watch else &quot;&lt;p&gt;None.&lt;/p&gt;&quot;) +
+             (f&quot;&lt;div style=&#x27;font-size:12px;color:#666&#x27;&gt;+{more} more on the watch list (lowest RSI5 shown first).&lt;/div&gt;&quot; if more &gt; 0 else &quot;&quot;))
+    if R[&quot;signals&quot;] or watch:
+        B.append(&quot;&lt;h3 style=&#x27;margin:16px 0 4px&#x27;&gt;Trigger prices&lt;/h3&gt;&quot; + tab(TRIG_HDR, [_trig(r) for r in R[&quot;signals&quot;] + watch]) +
+                 &quot;&lt;div style=&#x27;font-size:11px;color:#777&#x27;&gt;Trigger = highest next close that completes the band + RSI conditions; volume of at least 1.5× average is still required.&lt;/div&gt;&quot;)
+    if R[&quot;near&quot;]:
+        B.append(&quot;&lt;p style=&#x27;font-size:12px;color:#666&#x27;&gt;Closest to triggering: &quot; + E(&quot;, &quot;.join(
+            f&quot;{r[&#x27;ticker&#x27;]} ≤{r[&#x27;trigger&#x27;]:.2f} ({fmt(r[&#x27;trigger_dist&#x27;],1,True)})&quot; for r in R[&quot;near&quot;])) + &quot;&lt;/p&gt;&quot;)
+    B.append(f&quot;&lt;h3 style=&#x27;margin:16px 0 4px&#x27;&gt;Signal follow-up (last {P[&#x27;lookback_recent&#x27;]} sessions)&lt;/h3&gt;&quot; + (tab(REC_HDR, [_rec(r) for r in R[&quot;recent&quot;]]) if R[&quot;recent&quot;] else &quot;&lt;p&gt;None.&lt;/p&gt;&quot;))
+    B.append(&quot;&lt;h3 style=&#x27;margin:16px 0 4px&#x27;&gt;Market context&lt;/h3&gt;&quot; + tab([&quot;ETF&quot;, &quot;Close&quot;, &quot;RSI14&quot;, &quot;RSI5&quot;, &quot;BB z&quot;, &quot;vs 200DMA&quot;],
+        [[t, f&quot;{c[&#x27;close&#x27;]:.2f}&quot;, fmt(c[&#x27;rsi14&#x27;]), fmt(c[&#x27;rsi5&#x27;]), fmt(c[&#x27;z20&#x27;], 2), fmt(c[&#x27;d200&#x27;], 1, True)] for t, c in R[&quot;ctx&quot;].items()]))
+    B.append(&quot;&lt;h3 style=&#x27;margin:16px 0 4px&#x27;&gt;Base rates for these tiers (2008–2026 backtest)&lt;/h3&gt;&quot; + tab(BASE_HDR, [list(x) for x in BASE_RATES]) +
+             &quot;&lt;div style=&#x27;font-size:11px;color:#777&#x27;&gt;S&amp;amp;P 500 members at the time, entry at the next open, first day of each episode only. &quot;
+             &quot;A tier is a risk bucket, not an edge by itself: on average the pattern has matched SPY. &quot;
+             &quot;Any edge has to come from the analyst notes.&lt;/div&gt;&quot;)
+    B.append(&quot;&lt;h3 style=&#x27;margin:16px 0 4px&#x27;&gt;Data issues (not scored, never filled)&lt;/h3&gt;&quot; + (&quot;&lt;ul style=&#x27;font-size:12px;color:#666&#x27;&gt;&quot; + &quot;&quot;.join(
+        f&quot;&lt;li&gt;{E(t)}: {E(e)}&lt;/li&gt;&quot; for t, e in R[&quot;issues&quot;]) + &quot;&lt;/ul&gt;&quot; if R[&quot;issues&quot;] else &quot;&lt;p style=&#x27;font-size:12px;color:#666&#x27;&gt;None.&lt;/p&gt;&quot;))
+    B.append(&quot;&lt;p style=&#x27;font-size:11px;color:#777&#x27;&gt;Rules: SIGNAL = close at or below the lower 20-day Bollinger Band (z ≤ −2) + RSI(5) ≤ 15 + RSI(14) ≤ 35 + volume ≥ 1.5× average, &quot;
+             &quot;while SPY RSI(14) ≥ 35. A = within 10% of the 200DMA; B = further below. KNIFE = more than 10% below a falling 200DMA. &quot;
+             &quot;REPEAT = the name had a separate SIGNAL 3–10 sessions earlier. &quot;
+             &quot;Automated screen for research, not a recommendation.&lt;/p&gt;&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;&quot;)
+    return &quot;\n&quot;.join(B)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument(&quot;cmd&quot;, choices=[&quot;run&quot;, &quot;fetchlist&quot;, &quot;plan&quot;])
+    ap.add_argument(&quot;--csvdir&quot;)
+    ap.add_argument(&quot;--quotes&quot;)
+    ap.add_argument(&quot;--overrides&quot;)
+    a = ap.parse_args()
+    if a.cmd == &quot;fetchlist&quot;:
+        for t in ALL_TICKERS + CONTEXT:
+            print(t, sa_url(t))
+        return
+    if a.cmd == &quot;plan&quot;:
+        plan(a); return
+    run(a)
+
+
+if __name__ == &quot;__main__&quot;:
+    main()</pre></details></div></section></main>
+<div class="next"><div class="w"><a href="buy-list.html">Next: Buy list</a></div></div><footer class="foot"><div class="w"><div class="ct"><a href="mailto:davidbrok@berkeley.edu">davidbrok@berkeley.edu</a><a href="https://www.linkedin.com/in/davidbrok/">linkedin.com/in/davidbrok</a></div><p class="s">Personal software and research, shown as a work sample. It is not investment advice, a recommendation or an offer, and it does not represent any employer. Backtested results are hypothetical and do not predict future returns.</p></div></footer>
+<script>
+{const $=i=>document.getElementById(i),mm=v=>(v<0?'\u2212':'+')+Math.abs(v).toFixed(2)+'%';
+// Scanner maths, ported line for line from scanner.py v1.1
+const P={z:-2,zToday:-1.8,r5:15,r14:35,vol:1.5,spy:35,trend:-.10,deep:20,wz:-1.75,w14:38,w5:20};
+function rsi(c,n){const o=Array(c.length).fill(NaN);if(c.length<=n)return o;const d=c.slice(1).map((x,i)=>x-c[i]);
+  let g=0,l=0;for(let i=0;i<n;i++){g+=Math.max(d[i],0);l+=Math.max(-d[i],0)}g/=n;l/=n;
+  const f=()=>l>0?100-100/(1+g/l):100;o[n]=f();
+  for(let i=n;i<d.length;i++){g=(g*(n-1)+Math.max(d[i],0))/n;l=(l*(n-1)+Math.max(-d[i],0))/n;o[i+1]=f()}return o}
+function features(c,v){const N=c.length,avg=(a,i,n)=>{if(i<n-1)return NaN;let s=0;for(let k=i-n+1;k<=i;k++)s+=a[k];return s/n};
+  const m=[],sd=[],z=[],s200=[],vx=[];
+  for(let i=0;i<N;i++){m[i]=avg(c,i,20);if(i<19)sd[i]=NaN;else{let q=0;for(let k=i-19;k<=i;k++)q+=(c[k]-m[i])**2;sd[i]=Math.sqrt(q/20)}
+    z[i]=(c[i]-m[i])/sd[i];s200[i]=avg(c,i,200);vx[i]=i<20?NaN:v[i]/avg(v,i-1,20)}
+  const i=N-1;return{m,sd,z,s200,vx,r14:rsi(c,14),r5:rsi(c,5),zmin2:Math.min(z[i],z[i-1]),vol3:Math.max(vx[i],vx[i-1],vx[i-2]),
+    d200:c[i]/s200[i]-1,slope:s200[i]/s200[i-20]-1}}
+function classify(f,spy){const i=f.z.length-1,z=f.z[i],r5=f.r5[i],r14=f.r14[i];
+  const band=f.zmin2<=P.z&&z<=P.zToday,fast=r5<=P.r5,slow=r14<=P.r14,vol=f.vol3>=P.vol,idio=spy>=P.spy;
+  const near=f.d200>P.trend,knife=f.d200<=P.trend&&f.slope<0,deep=r14<=P.deep,pat=band&&fast&&slow,full=pat&&vol;
+  let tier='';if(full&&idio)tier=near?'SIGNAL-A':(!knife||deep)?'SIGNAL-B':'WATCH-KNIFE';
+  else if(full)tier='WATCH-MARKET';else if(pat)tier='WATCH';else if(z<=P.wz&&r14<=P.w14&&r5<=P.w5)tier='WATCH';
+  return{band,fast,slow,vol,idio,near,knife,tier,z,r5,r14}}
+// Made-up price history: the visitor sets the shape of the last few sessions
+function series(o){let s=7;const rnd=()=>(s=(s*16807)%2147483647)/2147483647,c=[100],v=[1];
+  const dr={up:.0009,flat:0,down:-.0024}[o.trend],N=260;
+  for(let i=1;i<N;i++){const e=(rnd()+rnd()+rnd()-1.5)*.017,last=i>=N-o.days;
+    c[i]=c[i-1]*(last?Math.pow(1-o.drop/100,1/o.days):1+dr+e);v[i]=last?o.vol:.85+rnd()*.3}return{c,v}}
+const bars=(id,a,max)=>{$(id).innerHTML=a.map(([l,sub,v,m])=>`<div><span>${l}<small>${sub}</small></span><i><u class="${m?'m':''}" style="${v<0?'right:50%':'left:50%'};width:${Math.max(Math.abs(v)/max*50,.6)}%"></u></i><strong>${mm(v)}</strong></div>`).join('')};
+const SL=[['drop','Size of the drop',1,20,9,v=>v+'%'],['days','Sessions it took',1,8,3,v=>v],['vol','Volume, against normal',.5,3,1.9,v=>(+v).toFixed(1)+'\u00d7'],['spy','Market RSI (momentum, 0 to 100)',20,75,52,v=>v]];
+$('sl').innerHTML=SL.map(([k,l,a,b,v])=>`<label for="s-${k}"><span>${l}<b id="v-${k}"></b></span><input type="range" id="s-${k}" min="${a}" max="${b}" step="${k=='vol'?.1:1}" value="${v}"></label>`).join('');
+const T={'SIGNAL-A':['Signal A','Full washout, and the long-term trend is intact.'],'SIGNAL-B':['Signal B','Full washout well below the 200-day average. Expect deeper drops.'],'WATCH-KNIFE':['Watch: falling knife','The pattern is there, but the long-term trend is falling.'],'WATCH-MARKET':['Watch: market-wide','Everything is selling off, so this drop says little about the stock.'],'WATCH':['Watch','Close, but not every condition is met.'],'':['No flag','An ordinary move. The scanner stays quiet.']};
+const scan=()=>{const o={trend:$('s-trend').value};for(const[k,,,,,f]of SL){o[k]=+$('s-'+k).value;$('v-'+k).textContent=f(o[k])}
+ const s=series(o),f=features(s.c,s.v),k=classify(f,o.spy),t=T[k.tier];
+ $('verdict').innerHTML=`${t[0]}<small>${t[1]}</small>`;$('verdict').className=k.tier.startsWith('SIGNAL')?'mint':'quiet';
+ $('checks').innerHTML=[['Below its range',k.band,k.z.toFixed(1)+' sd'],['Fast RSI 15 or less',k.fast,k.r5.toFixed(0)],['Slow RSI 35 or less',k.slow,k.r14.toFixed(0)],['Volume 1.5\u00d7 or more',k.vol,f.vol3.toFixed(1)+'\u00d7'],['Market RSI 35 or more',k.idio,o.spy]].map(c=>`<div class="${c[1]?'y':''}"><b>${c[2].toString().replace('-','\u2212')} ${c[1]?'\u2713':'\u2717'}</b>${c[0]}</div>`).join('');
+ const e=$('chart'),w=e.clientWidth,h=e.clientHeight;if(w<50)return;const N=s.c.length,A=N-80,ix=[...Array(80).keys()].map(i=>i+A),up=i=>f.m[i]+2*f.sd[i],lo=i=>f.m[i]-2*f.sd[i];
+ const mx=Math.max(...ix.map(i=>Math.max(up(i),s.c[i]))),mn=Math.min(...ix.map(i=>Math.min(lo(i),s.c[i]))),x=i=>4+(i-A)/79*(w-20),y=p=>30+(mx-p)/(mx-mn)*(h-62),L=g=>ix.map(i=>x(i).toFixed(1)+' '+y(g(i)).toFixed(1));
+ e.innerHTML=`<path d="M${L(up).join('L')}L${L(lo).reverse().join('L')}Z" fill="var(--band)"/><path d="M${L(i=>f.m[i]).join('L')}" fill="none" stroke="currentColor" stroke-dasharray="3 5" opacity=".7"/><path d="M${L(i=>s.c[i]).join('L')}" fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/><circle cx="${x(N-1)}" cy="${y(s.c[N-1])}" r="6" fill="var(--acc)" stroke="var(--ink)" stroke-width="2"/><text x="4" y="${h-6}">80 sessions ago</text><text x="${w-10}" y="${h-6}" text-anchor="end">Today</text>`};
+$('sl').addEventListener('input',scan);$('s-trend').addEventListener('change',scan);
+bars('tiers',[['Signal A','5,424 events, t \u22120.3',-.02],['Signal B','1,298 events, t 0.7',.19],['Knife','2,449 events, t \u22120.3',-.06],['Market','5,233 events, t 1.7',.55]],1);
+const ro=new ResizeObserver(scan);ro.observe($('chart'));
+document.querySelectorAll('.stack td').forEach(c=>c.dataset.l=c.closest('table').rows[0].cells[c.cellIndex].textContent);
+const me=document.querySelector('.bar .me');me.parentNode.scrollLeft=me.offsetLeft-me.parentNode.offsetLeft-20;
+}
+</script></body></html>
